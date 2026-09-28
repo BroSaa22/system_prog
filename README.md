@@ -1,157 +1,55 @@
-#include <vector>
-#include <iostream>
-#include <cstdlib>
-#include <ctime>
-#include <clocale>
-#include <string>
-#include <thread>
-#include <algorithm>
+#include <iostream>                  // Подключение библиотеки для ввода/вывода (std::cout, std::endl)
+#include <vector>                    // Подключение библиотеки для работы с динамическим массивом std::vector
+#include <cstdlib>                   // Подключение функций общего назначения: rand(), srand()
+#include <ctime>                     // Подключение функций работы со временем: time(), clock()
+#include <clocale>                   // Подключение функций локализации: setlocale()
+#include <thread>                    // Подключение библиотеки для работы с потоками std::thread
+#include <chrono>                    // Подключение библиотеки для измерения времени (high_resolution_clock, duration)
 
-void fillRandom(std::vector<short>& v) {
-    for (auto& x : v) x = static_cast<short>(rand() % 201 - 100);
-}
+void myInit(std::vector<int>& vec, int begin, int end) {  // Функция инициализации части вектора случайными числами (по ссылке, чтобы не копировать)
+    for (int i = begin; i < end; ++i) {                   // Проход по диапазону индексов [begin, end)
+        vec[i] = rand() % 1001;                           // Заполнение элемента случайным числом в диапазоне [0, 1000]
+    }                                                     // Конец цикла for
+}                                                         // Конец функции myInit
 
-void printVector(const std::vector<short>& v) {
-    std::cout << "[ ";
-    for (auto x : v) std::cout << x << " ";
-    std::cout << "]\n";
-}
+int main()                                                // Точка входа программы
+{                                                         // Начало тела main
+    setlocale(LC_ALL, "Russian");                         // Установка русской локали для корректного вывода кириллицы
+    const size_t SIZE = 1000000000;                       // Объявление константы размера вектора — 1 миллиард элементов
+    std::vector<int> vec(SIZE);                           // Создание вектора из SIZE целых чисел (выделяется ~4 ГБ памяти)
+    srand(static_cast<unsigned int>(time(nullptr)));      // Инициализация генератора случайных чисел текущим временем
+    unsigned int numThreads = std::thread::hardware_concurrency();  // Получение количества аппаратных потоков (ядер CPU)
+    if (numThreads == 0) numThreads = 1;                  // Защита: если функция вернула 0, используем 1 поток
+    std::cout << "Потоков (ядер): " << numThreads << std::endl;  // Вывод количества используемых потоков
+    size_t chunk = SIZE / numThreads;                     // Вычисление размера блока данных на один поток (целочисленное деление)
+    time_t cpu_start = clock();                           // Засечка процессорного времени до начала параллельной работы
+    auto wall_start = std::chrono::high_resolution_clock::now();  // Засечка реального (wall-clock) времени до начала работы
+    std::vector<std::thread> threads;                     // Вектор для хранения объектов потоков
+    threads.reserve(numThreads);                          // Резервирование памяти под numThreads элементов (без реаллокаций)
+    for (unsigned int i = 0; i < numThreads; ++i) {       // Цикл создания потоков по числу ядер
+        size_t begin = i * chunk;                         // Начальный индекс блока для i-го потока
+        size_t end;                                       // Объявление переменной конечного индекса блока
 
-void bubbleSort(std::vector<short>& v) {
-    size_t n = v.size();
-    for (size_t i = 0; i + 1 < n; ++i) {
-        bool sw = false;
-        for (size_t j = 0; j + 1 < n - i; ++j)
-            if (v[j] > v[j + 1]) { std::swap(v[j], v[j + 1]); sw = true; }
-        if (!sw) break;
-    }
-}
+        if (i == numThreads - 1) {                        // Если это последний поток...
+            end = SIZE;                                   // ...то он обрабатывает всё до конца (компенсация остатка от деления)
+        }                                                 // Конец if
+        else {                                            // Иначе для остальных потоков...
+            end = begin + chunk;                          // ...конец = начало + размер блока
+        }                                                 // Конец else
+        threads.emplace_back(myInit, std::ref(vec),       // Создание потока: myInit(vec, begin, end); std::ref — передача вектора по ссылке
+            static_cast<int>(begin),                      // Приведение begin к int (соответствие сигнатуре myInit)
+            static_cast<int>(end));                       // Приведение end к int
+    }                                                     // Конец цикла создания потоков
+    for (auto& t : threads) {                             // Проход по всем созданным потокам
+        t.join();                                         // Ожидание завершения каждого потока (синхронизация)
+    }                                                     // Конец цикла join
 
-size_t partition(std::vector<short>& v, size_t lo, size_t hi) {
-    short pivot = v[hi];
-    size_t i = lo;
-    for (size_t j = lo; j < hi; ++j)
-        if (v[j] <= pivot) std::swap(v[i++], v[j]);
-    std::swap(v[i], v[hi]);
-    return i;
-}
-
-void quickSortRec(std::vector<short>& v, size_t lo, size_t hi) {
-    if (lo >= hi) return;
-    size_t p = partition(v, lo, hi);
-    if (p > lo) quickSortRec(v, lo, p - 1);
-    if (p < hi) quickSortRec(v, p + 1, hi);
-}
-
-void quickSort(std::vector<short>& v) {
-    if (!v.empty()) quickSortRec(v, 0, v.size() - 1);
-}
-
-void myMerging(std::vector<short>& v, size_t start, size_t finish) {
-    size_t mid = start + (finish - start) / 2;
-    std::vector<short> buf(v.begin() + start, v.begin() + mid + 1);
-    size_t l = 0, r = mid + 1, i = start;
-    while (l < buf.size() && r <= finish)
-        v[i++] = (buf[l] <= v[r]) ? buf[l++] : v[r++];
-    while (l < buf.size()) v[i++] = buf[l++];
-}
-
-void multithreadSort(std::vector<short>& v) {
-    size_t n = v.size();
-    if (n < 2) return;
-    const unsigned T = 2;
-    size_t chunk = n / T;
-    std::vector<std::thread> th;
-    for (unsigned t = 0; t < T; ++t) {
-        size_t begin = t * chunk;
-        size_t end = (t == T - 1) ? n - 1 : begin + chunk - 1;
-        th.emplace_back(quickSortRec, std::ref(v), begin, end);
-    }
-    for (auto& x : th) x.join();
-    myMerging(v, 0, n - 1);
-}
-
-void measureTime(void (*f)(std::vector<short>&),
-    std::vector<short>& v,
-    const std::string& msg) {
-    clock_t s = clock();
-    f(v);
-    clock_t e = clock();
-    std::cout << msg << ": " << (e - s) / 1000.0 << " сек\n";
-
-}
-
-bool isSame(const std::vector<short>& a, const std::vector<short>& b) {
-    if (a.size() != b.size()) return false;
-    bool same = true;
-    for (size_t i = 0; i < a.size(); ++i)
-        if (a[i] != b[i]) { same = false; std::cout << "diff @" << i << "\n"; break; }
-    std::cout << (same ? "OK: одинаковые\n" : "FAIL: разные\n");
-    return same;
-}
-
-int main() {
-    setlocale(LC_ALL, "Russian");
-    srand(static_cast<unsigned>(time(nullptr)));
-
-    std::vector<short> small(10);
-    fillRandom(small);
-    std::cout << "Исходный: "; printVector(small);
-
-    auto b = small, q = small;
-    bubbleSort(b); quickSort(q);
-    std::cout << "Bubble: "; printVector(b);
-    std::cout << "Quick:  "; printVector(q);
-    isSame(b, q);
-
-    const size_t SIZE = 50000;
-    std::vector<short> base(SIZE);
-    fillRandom(base);
-
-    auto vB = base, vQ = base, vM = base, etalon = base;
-    std::sort(etalon.begin(), etalon.end());
-
-    measureTime(bubbleSort, vB, "Bubble 50000");
-    measureTime(quickSort, vQ, "Quick 50000");
-    measureTime(multithreadSort, vM, "Multi(2) 50000");
-
-    isSame(vB, etalon);
-    isSame(vQ, etalon);
-    isSame(vM, etalon);
-    return 0;
-}
-
-
-
-
-
-#include <iostream>
-#include <vector>
-void myMerging(std::vector<short>& vect, size_t start, size_t finish) {
-	std::vector<short>buffer;
-	size_t left_index = start, right_index = start + ((finish - start) / 2);
-	for (int i = 0; i < finish; i++) {
-		if (i < ((finish - start) / 2)) buffer.push_back(vect.at(i));
-		if (!buffer.empty()) {
-			if (vect.at(right_index) <= buffer.at(0)) {
-				vect.at(i) = vect.at(right_index);
-				if (right_index < vect.size() - 1) right_index++;
-				else vect.at(right_index) = buffer.back();
-			}
-			else {
-				vect.at(i) = buffer.front();
-				buffer.erase(buffer.begin());
-			}
-		}
-	}
-}
-
-Вы получите вектор, состоящий из двух отсортированных половин. Это некорректный результат, так как половины надо объединить между собой. У автора на разработку алгоритма «слияния» ушла неделя. Так что, пожалуй, я просто поделюсь кодом функции с вами на прямую
-
-
-
-
-
-
-
-
+    double cpu_elapsed = (clock() - cpu_start) / 1000.0;  // Вычисление процессорного времени в секундах (clock() возвращает тики, CLOCKS_PER_SEC = 1000)
+    auto wall_end = std::chrono::high_resolution_clock::now();  // Засечка реального времени после завершения всех потоков
+    double wall_elapsed =                                 // Вычисление реального времени...
+        std::chrono::duration<double>(wall_end - wall_start).count();  // ...в секундах как double
+    std::cout << "CPU (clock): " << cpu_elapsed << "sek" << std::endl;   // Вывод суммарного процессорного времени всех потоков
+    std::cout << "Wall (chrono): " << wall_elapsed << "sek" << std::endl; // Вывод реального (настенного) времени выполнения
+    return 0;                                             // Успешное завершение программы
+    // (пустая строка)
+}                                                         // Конец функции main
